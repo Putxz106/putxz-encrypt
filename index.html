@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BinaryX Secure</title>
+<style>
+*{box-sizing:border-box}
+body{
+  margin:0; min-height:100vh; font-family:Arial,sans-serif;
+  background:#050505; color:#fff; padding:35px 16px 90px;
+}
+.container{max-width:850px;margin:auto}
+h1{text-align:center;font-size:clamp(28px,6vw,48px);margin:10px 0 8px}
+.sub{text-align:center;color:#aaa;margin:0 0 28px}
+.card{
+  background:#101010;border:1px solid #292929;border-radius:28px;
+  padding:22px;margin:18px 0;box-shadow:0 15px 40px #0008;
+}
+label{display:block;font-weight:700;margin-bottom:10px}
+textarea,input{
+  width:100%;border:1px solid #333;background:#080808;color:#fff;
+  border-radius:18px;padding:16px;font-size:16px;outline:none;
+}
+textarea{min-height:150px;resize:vertical}
+textarea:focus,input:focus{border-color:#fff}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+button{
+  border:0;border-radius:15px;padding:13px 18px;font-weight:700;
+  cursor:pointer;background:#fff;color:#000;transition:.2s;
+}
+button:hover{transform:translateY(-2px);opacity:.88}
+.secondary{background:#222;color:#fff;border:1px solid #444}
+.result{
+  white-space:pre-wrap;word-break:break-word;min-height:110px;
+  background:#080808;border:1px solid #292929;border-radius:18px;
+  padding:16px;color:#eee;
+}
+.status{text-align:center;color:#aaa;min-height:22px;margin-top:12px}
+.watermark{
+  position:fixed;bottom:12px;left:50%;transform:translateX(-50%);
+  color:#666;font-size:12px;pointer-events:none;white-space:nowrap;
+}
+.note{font-size:13px;color:#888;line-height:1.5}
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>BinaryX Secure</h1>
+  <p class="sub">Enkripsi pesan dengan AES-256-GCM</p>
+
+  <div class="card">
+    <label for="message">Pesan</label>
+    <textarea id="message" placeholder="Tulis pesan rahasia di sini..."></textarea>
+    <label for="password" style="margin-top:16px">Password</label>
+    <input id="password" type="password" placeholder="Masukkan password">
+    <div class="actions">
+      <button onclick="encryptMessage()">🔒 Encrypt</button>
+      <button class="secondary" onclick="decryptMessage()">🔓 Decrypt</button>
+      <button class="secondary" onclick="clearAll()">Clear</button>
+    </div>
+    <div id="status" class="status"></div>
+  </div>
+
+  <div class="card">
+    <label>Hasil</label>
+    <div id="result" class="result">Hasil enkripsi/dekripsi akan muncul di sini...</div>
+    <div class="actions">
+      <button onclick="copyResult()">Copy Hasil</button>
+    </div>
+  </div>
+
+  <div class="card note">
+    <b>Catatan:</b> Enkripsi dilakukan langsung di browser menggunakan Web Crypto API.
+    Password tidak disimpan atau dikirim ke server. Jangan lupa passwordnya, karena
+    tanpa password yang benar data terenkripsi tidak bisa dikembalikan.
+  </div>
+</div>
+
+<div class="watermark">© Putxz • BinaryX Secure</div>
+
+<script>
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+function setStatus(msg, error=false){
+  const s=document.getElementById('status');
+  s.textContent=msg;
+  s.style.color=error?'#ff7777':'#aaa';
+}
+
+async function deriveKey(password, salt){
+  const base=await crypto.subtle.importKey(
+    "raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]
+  );
+  return crypto.subtle.deriveKey(
+    {name:"PBKDF2",salt,iterations:250000,hash:"SHA-256"},
+    base,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]
+  );
+}
+
+function toB64(bytes){
+  let s="";
+  bytes.forEach(b=>s+=String.fromCharCode(b));
+  return btoa(s);
+}
+function fromB64(str){
+  const s=atob(str);
+  return Uint8Array.from(s,c=>c.charCodeAt(0));
+}
+
+async function encryptMessage(){
+  const message=document.getElementById('message').value;
+  const password=document.getElementById('password').value;
+  if(!message){setStatus("Pesannya kosong jir.",true);return}
+  if(password.length<8){setStatus("Password minimal 8 karakter.",true);return}
+
+  try{
+    const salt=crypto.getRandomValues(new Uint8Array(16));
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const key=await deriveKey(password,salt);
+    const cipher=await crypto.subtle.encrypt(
+      {name:"AES-GCM",iv},key,enc.encode(message)
+    );
+    const packed=new Uint8Array(salt.length+iv.length+cipher.byteLength);
+    packed.set(salt,0); packed.set(iv,16); packed.set(new Uint8Array(cipher),28);
+    document.getElementById('result').textContent=toB64(packed);
+    setStatus("Berhasil dienkripsi.");
+  }catch(e){setStatus("Gagal mengenkripsi.",true)}
+}
+
+async function decryptMessage(){
+  const input=document.getElementById('message').value.trim();
+  const password=document.getElementById('password').value;
+  if(!input){setStatus("Masukkan hasil enkripsi di kotak pesan.",true);return}
+  if(!password){setStatus("Password kosong.",true);return}
+
+  try{
+    const packed=fromB64(input);
+    if(packed.length<29) throw new Error();
+    const salt=packed.slice(0,16);
+    const iv=packed.slice(16,28);
+    const cipher=packed.slice(28);
+    const key=await deriveKey(password,salt);
+    const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv},key,cipher);
+    document.getElementById('result').textContent=dec.decode(plain);
+    setStatus("Berhasil didekripsi.");
+  }catch(e){
+    setStatus("Gagal. Password atau data enkripsi salah.",true);
+  }
+}
+
+async function copyResult(){
+  const text=document.getElementById('result').textContent;
+  if(!text || text.startsWith("Hasil enkripsi")){
+    setStatus("Belum ada hasil.",true);return;
+  }
+  try{
+    await navigator.clipboard.writeText(text);
+    setStatus("Hasil berhasil dicopy.");
+  }catch(e){setStatus("Browser menolak akses clipboard.",true)}
+}
+
+function clearAll(){
+  document.getElementById('message').value="";
+  document.getElementById('password').value="";
+  document.getElementById('result').textContent="Hasil enkripsi/dekripsi akan muncul di sini...";
+  setStatus("");
+}
+</script>
+</body>
+</html>
